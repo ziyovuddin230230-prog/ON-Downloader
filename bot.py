@@ -1,5 +1,11 @@
 import os
 import logging
+import asyncio
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+import yt_dlp
 
 from telegram import Update
 from telegram.ext import (
@@ -15,41 +21,104 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 PORT = int(os.getenv("PORT", "10000"))
 
-logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO,
-)
+MAX_SIZE = 45 * 1024 * 1024
+
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def valid_youtube_url(url):
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+
+        allowed = (
+            host == "youtube.com"
+            or host.endswith(".youtube.com")
+            or host == "youtu.be"
+        )
+
+        return parsed.scheme == "https" and allowed
+    except Exception:
+        return False
+
+
+def download_video(url, folder):
+    options = {
+        "format": "best[ext=mp4][height<=720]",
+        "outtmpl": str(Path(folder) / "%(id)s.%(ext)s"),
+        "max_filesize": MAX_SIZE,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 20,
+    }
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=True)
+        filepath = Path(ydl.prepare_filename(info))
+
+    if not filepath.exists():
+        raise FileNotFoundError("Video fayli topilmadi")
+
+    if filepath.stat().st_size > MAX_SIZE:
+        raise ValueError("Video hajmi belgilangan chegaradan katta")
+
+    return filepath, info.get("title", "ON Downloader video")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🚀 ON Downloader botiga xush kelibsiz!\n\n"
-        "Video havolasini yuboring.\n"
-        "Yuklab olish funksiyasi keyingi bosqichda ulanadi."
+        "YouTube havolasini yuboring.\n"
+        "Faqat yuklab olishga ruxsatingiz bo‘lgan videolardan foydalaning."
     )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "📥 Foydalanish:\n"
-        "1. Video havolasini yuboring.\n"
-        "2. Bot havolani qabul qiladi.\n"
-        "3. Yuklab olish imkoniyati keyingi bosqichda qo‘shiladi."
+        "1. YouTube video havolasini yuboring.\n"
+        "2. Bot videoni tekshiradi.\n"
+        "3. Mavjud bo‘lsa, Telegram orqali yuboradi.\n\n"
+        "Hozircha MP4, 720p gacha va 45 MB gacha."
     )
 
 
 async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = update.message.text.strip()
 
-    if not url.startswith(("https://", "http://")):
-        await update.message.reply_text("❌ Iltimos, to‘g‘ri havola yuboring.")
+    if not valid_youtube_url(url):
+        await update.message.reply_text(
+            "❌ Hozircha faqat to‘g‘ri YouTube havolalarini yuboring."
+        )
         return
 
-    await update.message.reply_text(
-        "🔎 Havola qabul qilindi!\n"
-        "Yuklab olish funksiyasi hali ulanmagan."
-    )
+    await update.message.reply_text("⏳ Video tekshirilmoqda...")
+
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            filepath, title = await asyncio.to_thread(
+                download_video, url, folder
+            )
+
+            await update.message.reply_text("📤 Video Telegramga yuborilmoqda...")
+
+            with open(filepath, "rb") as video:
+                await update.message.reply_video(
+                    video=video,
+                    caption=title[:900],
+                    read_timeout=120,
+                    write_timeout=120,
+                    connect_timeout=30,
+                )
+
+    except Exception:
+        logger.exception("Video yuklab olishda xatolik")
+        await update.message.reply_text(
+            "❌ Videoni yuklab bo‘lmadi.\n"
+            "Havolani yoki video formatini tekshiring."
+        )
 
 
 def main():
@@ -74,7 +143,7 @@ def main():
         listen="0.0.0.0",
         port=PORT,
         url_path="telegram",
-        webhook_url=RENDER_URL.rstrip("/") + "/",
+        webhook_url=RENDER_URL.rstrip("/") + "/telegram",
         secret_token=WEBHOOK_SECRET,
     )
 
