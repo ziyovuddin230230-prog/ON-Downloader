@@ -27,20 +27,33 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def valid_youtube_url(url):
-    try:
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower()
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🚀 ON Downloader botiga xush kelibsiz!\n\n"
+        "Video havolasini yuboring."
+    )
 
-        allowed = (
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📥 ON Downloader\n\n"
+        "Havolani yuboring.\n"
+        "Bot mavjud imkoniyatlarni tekshiradi."
+    )
+
+
+def validate_url(url):
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+
+    return (
+        parsed.scheme == "https"
+        and (
             host == "youtube.com"
             or host.endswith(".youtube.com")
             or host == "youtu.be"
         )
-
-        return parsed.scheme == "https" and allowed
-    except Exception:
-        return False
+    )
 
 
 def download_video(url, folder):
@@ -59,42 +72,24 @@ def download_video(url, folder):
         filepath = Path(ydl.prepare_filename(info))
 
     if not filepath.exists():
-        raise FileNotFoundError("Video fayli topilmadi")
+        raise FileNotFoundError("Video topilmadi")
 
     if filepath.stat().st_size > MAX_SIZE:
-        raise ValueError("Video hajmi belgilangan chegaradan katta")
+        raise ValueError("Fayl hajmi katta")
 
-    return filepath, info.get("title", "ON Downloader video")
-
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🚀 ON Downloader botiga xush kelibsiz!\n\n"
-        "YouTube havolasini yuboring.\n"
-        "Faqat yuklab olishga ruxsatingiz bo‘lgan videolardan foydalaning."
-    )
-
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📥 Foydalanish:\n"
-        "1. YouTube video havolasini yuboring.\n"
-        "2. Bot videoni tekshiradi.\n"
-        "3. Mavjud bo‘lsa, Telegram orqali yuboradi.\n\n"
-        "Hozircha MP4, 720p gacha va 45 MB gacha."
-    )
+    return filepath, info.get("title", "ON Downloader")
 
 
 async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = update.message.text.strip()
 
-    if not valid_youtube_url(url):
+    if not validate_url(url):
         await update.message.reply_text(
-            "❌ Hozircha faqat to‘g‘ri YouTube havolalarini yuboring."
+            "❌ Hozircha faqat HTTPS YouTube havolalari qabul qilinadi."
         )
         return
 
-    await update.message.reply_text("⏳ Video tekshirilmoqda...")
+    await update.message.reply_text("⏳ Havola tekshirilmoqda...")
 
     try:
         with tempfile.TemporaryDirectory() as folder:
@@ -102,7 +97,7 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 download_video, url, folder
             )
 
-            await update.message.reply_text("📤 Video Telegramga yuborilmoqda...")
+            await update.message.reply_text("📤 Fayl yuborilmoqda...")
 
             with open(filepath, "rb") as video:
                 await update.message.reply_video(
@@ -114,22 +109,16 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
 
     except Exception:
-        logger.exception("Video yuklab olishda xatolik")
+        logger.exception("Download error")
         await update.message.reply_text(
-            "❌ Videoni yuklab bo‘lmadi.\n"
-            "Havolani yoki video formatini tekshiring."
+            "❌ Videoni qayta ishlash amalga oshmadi. "
+            "Boshqa ruxsat etilgan havolani tekshiring."
         )
 
 
 def main():
-    if not TOKEN:
-        raise ValueError("BOT_TOKEN sozlanmagan!")
-
-    if not WEBHOOK_SECRET:
-        raise ValueError("WEBHOOK_SECRET sozlanmagan!")
-
-    if not RENDER_URL:
-        raise ValueError("RENDER_EXTERNAL_URL topilmadi!")
+    if not TOKEN or not WEBHOOK_SECRET or not RENDER_URL:
+        raise ValueError("Render Environment Variables tekshiring!")
 
     application = Application.builder().token(TOKEN).build()
 
